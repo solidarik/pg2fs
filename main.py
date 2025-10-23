@@ -5,9 +5,9 @@ import os
 from dotenv import load_dotenv
 
 
+print("Starting script")
 class DatabaseExporter:
     """Exports the structure of a PostgreSQL database to the file system"""
-
     def __init__(self, host: str, port: int, database: str, user: str, password: str, output_dir: str = "db_export"):
         self.connection_params = {
             'host': host,
@@ -38,16 +38,21 @@ class DatabaseExporter:
             self.conn.close()
             print("✓ Connection closed")
 
-    def get_schemas(self) -> List[str]:
+    def get_schemas(self, db_scheme: str = None) -> List[str]:
         """Gets a list of all schemas in the DB (except system ones)"""
-        query = """
-            SELECT nspname AS schema_name
-            FROM pg_namespace
-            WHERE nspname NOT LIKE 'pg_%'
-              AND nspname <> 'information_schema'
-            ORDER BY nspname;
-        """
-        self.cursor.execute(query)
+        if db_scheme:
+            query = "SELECT nspname AS schema_name FROM pg_namespace WHERE nspname = %s ORDER BY nspname;"
+            self.cursor.execute(query, (db_scheme,))
+        else:
+            query = """
+                SELECT nspname AS schema_name
+                FROM pg_namespace
+                WHERE nspname NOT LIKE 'pg_%'
+                  AND nspname <> 'information_schema'
+                ORDER BY nspname;
+            """
+            self.cursor.execute(query)
+        
         return [row[0] for row in self.cursor.fetchall()]
 
     def get_tables(self, schema: str) -> List[str]:
@@ -162,7 +167,7 @@ class DatabaseExporter:
         query = """
             SELECT
                 p.proname AS function_name,
-                pg_catalog.pg_get_function_identity_arguments(p.oid) AS definition
+                pg_get_functiondef(p.oid) AS definition
             FROM pg_catalog.pg_proc p
             JOIN pg_catalog.pg_namespace n ON p.pronamespace = n.oid
             WHERE n.nspname = %s
@@ -250,8 +255,28 @@ class DatabaseExporter:
             self.connect()
             self.create_directory_structure()
 
-            schemas = self.get_schemas()
-            print(f"\nFound schemas: {len(schemas)}")
+            db_scheme = os.getenv('DB_SCHEME')
+            db_scheme_from = os.getenv('DB_SCHEME_FROM')
+
+            schemas = []
+            if db_scheme:
+                schemas = self.get_schemas(db_scheme)
+                print(f"\nFound schemas: {len(schemas)} (filtered by DB_SCHEME)")
+            else:
+                all_schemas = self.get_schemas()
+                if db_scheme_from:
+                    try:
+                        start_index = all_schemas.index(db_scheme_from)
+                        schemas = all_schemas[start_index:]
+                        print(f"\nFound schemas: {len(schemas)} (filtered by DB_SCHEME_FROM)")
+                    except ValueError:
+                        print(f"\n⚠️ Warning: Schema '{db_scheme_from}' not found. Processing all schemas.")
+                        schemas = all_schemas
+                else:
+                    schemas = all_schemas
+                
+                if not db_scheme_from:
+                    print(f"\nFound schemas: {len(schemas)}")
 
             for schema in schemas:
                 print(f"\n📁 Schema: {schema}")
